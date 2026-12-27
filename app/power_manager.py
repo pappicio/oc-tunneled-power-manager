@@ -1349,6 +1349,24 @@ def apply_target(label,base,triggers):
     for path,(old,new) in changed.items(): _upload(base,path,old.encode())     # rollback
     restart_klipper(base); out['restart']='rolled_back'; return out
 
+BRIDGE_CMD='ocpm-lines'
+def bridge_ready():
+    """Tunneled mode: the Moonraker of the printer is off, its API Server is not, and since 1.24.5 it has a command for these lines.
+    True, False (API Server too old) or None (no answer)."""
+    if MODE['soc']: return None
+    ip=printer_ip()
+    if not ip: return None
+    try: return '"'+BRIDGE_CMD+'"' in req('http://%s:%d/api/cmd'%(ip,API_PORT),timeout=4).decode('utf-8','replace')
+    except Exception: return None
+
+def apply_bridge(label,triggers):
+    """Like apply_target, on the printer in tunneled mode. Its Klipper is off: it reads the lines when it starts."""
+    items=sorted({(t['macro'],'%s:%s'%(t['device_id'],t['action'].upper()),t['position']) for t in triggers if t['kind']=='macro' and t['enabled']})
+    r=json.loads(req('http://%s:%d/api/cmd/%s'%(printer_ip(),API_PORT,BRIDGE_CMD),'POST',{'items':items},{'X-OC-Timeout':'30'},timeout=35).decode())
+    if not r.get('success'): raise RuntimeError(str(r.get('stderr') or 'no answer').strip()[-200:])
+    out=json.loads(r['stdout'])
+    return {'label':label,'changed':int(out['changed']),'missing':list(out['missing']),'restart':'later' if out['changed'] else None}
+
 def describe(results):
     parts=[]
     for r in results:
@@ -1371,6 +1389,13 @@ def apply_triggers(triggers,keep=None,only=None):
         for label,base in targets():
             if only is not None and label not in only: continue
             if not base or not mr_alive(base):
+                way=bridge_ready() if label=='Printer' else None
+                if way:
+                    try: r=apply_bridge(label,triggers); todo.discard(label); pending.discard(label)
+                    except Exception as exc: r={'label':label,'error':str(exc)}; todo.add(label); log('triggers on %s: %s'%(label,exc))
+                    results.append(r); continue
+                if way is False:
+                    todo.add(label); results.append({'label':label,'error':'done at the next switch to SoC mode (update api-server there to have it at once)'}); continue
                 todo.add(label); results.append({'label':label,'error':'not reachable now, done as soon as it answers'}); continue
             try:
                 r=apply_target(label,base,triggers); todo.discard(label)
@@ -1386,6 +1411,7 @@ def retry_todo():
     raw=load(TRIGGERS,{}); todo=raw.get('todo') if isinstance(raw,dict) else None
     if not todo: return
     up=[label for label,base in targets() if label in todo and base and mr_alive(base) and not mr_printing(base)]
+    if 'Printer' in todo and 'Printer' not in up and bridge_ready(): up.append('Printer')
     if not up: return
     res=apply_triggers(load_triggers(),only=up); log('macros: '+describe(res)); _set_tstate('done',describe(res))
 

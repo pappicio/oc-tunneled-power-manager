@@ -80,8 +80,9 @@ A trigger runs ON or OFF on a saved device, with an optional delay, when:
   start or at the end; it only prints a note in the console, and Power Manager waits for that note.
 - **a printer event happens**: print started, paused, resumed, cancelled, complete, error; homing complete; Klipper error; printer idle.
 
-The line is written in the config of **both machines**, through their Moonraker. The one of the printer answers only in SoC mode: until
-then the page says so, and the line is written by itself at the next switch. Klipper is restarted where it is in use (after the print,
+The line is written in the config of **both machines**, through their Moonraker. The one of the printer is off in tunneled mode: there it
+goes through the [API Server](https://github.com/pappicio/api-server) of the printer (1.24.5 or newer), so it is ready before the next
+switch. With an older one, or with the printer off, the page says so and the line is written later by itself. Klipper is restarted where it is in use (after the print,
 if one is running), and the change is undone if it does not start again; the other one reads the line when it starts. A `.ocpm.bak`
 copy stays next to every edited file. Files of the plugins (`plugins/`) and backup folders are never touched. Macros with G-code on
 the `gcode:` line itself are refused. Deleting the trigger or the device, or removing the plugin, removes the line.

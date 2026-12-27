@@ -47,12 +47,17 @@ class Machine:
 
 class Plug(BaseHTTPRequestHandler):
     """A plug, and the API Server of the printer that tells the mode."""
-    got, mode = [], "tunneled"
+    got, mode, cmds, sent, rc = [], "tunneled", [], [], 0      # cmds: the commands of the bridge; the default is an old API Server
+    def do_POST(self):
+        Plug.sent.append((self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+        raw = json.dumps({"success": Plug.rc == 0, "rc": Plug.rc, "timeout": False, "stdout": '{"changed": 2, "missing": []}\n', "stderr": "no gcode block"}).encode()
+        self.send_response(200); self.send_header("Content-Length", str(len(raw))); self.end_headers(); self.wfile.write(raw)
     def log_message(self, *a): pass
     def do_GET(self):
         if self.path == "/api/status":
             if Plug.mode is None: self.connection.close(); return
             raw = json.dumps({"mode": Plug.mode}).encode()
+        elif self.path == "/api/cmd": raw = json.dumps({"commands": Plug.cmds}).encode()
         else: Plug.got.append(self.path); raw = b"{}"
         self.send_response(200); self.send_header("Content-Length", str(len(raw))); self.end_headers(); self.wfile.write(raw)
 
@@ -71,7 +76,7 @@ class Two(unittest.TestCase):
     def setUp(self):
         self.sbc, self.printer = Machine(True), Machine(True); self.printer.up = False
         self.plug = ThreadingHTTPServer(("127.0.0.1", 0), Plug); threading.Thread(target=self.plug.serve_forever, daemon=True).start()
-        Plug.got, Plug.mode = [], "tunneled"
+        Plug.got, Plug.mode, Plug.cmds, Plug.sent, Plug.rc = [], "tunneled", [], [], 0
         self.home = tempfile.mkdtemp(); self.data = self.home + "/data"; os.makedirs(self.data)
         port = self.plug.server_address[1]
         self.device = {"id": "plug", "name": "plug", "label": "Plug", "enabled": True, "device_type": "http",
@@ -102,12 +107,26 @@ class Two(unittest.TestCase):
         self.call("/api/config", {"devices": [self.device]})
         self.call("/api/triggers", {"triggers": [{"id": "t1", "kind": "macro", "macro": "PIPPO", "device_id": "plug", "action": "on"}]})
 
+    def test_tunneled_through_the_api_server(self):
+        self.start(); self.trigger()
+        message = lambda: self.call("/api/triggers")["status"]["message"]
+        self.assertTrue(wait(lambda: "update api-server" in message()), message())
+        self.assertEqual(Plug.sent, [])
+        Plug.cmds = ["ocpm-lines"]                                       # updated meanwhile: done by itself, once
+        self.assertTrue(wait(lambda: "Printer: 2 file(s) updated, read when Klipper starts there" in message()), message())
+        time.sleep(3)
+        self.assertEqual(Plug.sent, [("/api/cmd/ocpm-lines", {"items": [["PIPPO", "plug:ON", "start"]]})])
+        self.call("/api/triggers", {"triggers": []})
+        self.assertTrue(wait(lambda: len(Plug.sent) == 2)); self.assertEqual(Plug.sent[1][1], {"items": []})
+        Plug.rc = 1; self.trigger()
+        self.assertTrue(wait(lambda: "Printer: no gcode block" in message()), message())
+
     def test_macros_on_both_and_mode(self):
         self.start(); self.trigger()
         self.assertTrue(wait(lambda: LINE in self.sbc.files["printer.cfg"] and self.sbc.restarts == 1), open(self.home + "/log").read())
         self.assertEqual(self.sbc.files["plugins/x.cfg"], MACRO)                    # the files of the plugins, the backups: never
         self.assertEqual(self.sbc.files["oc-cfg-sync-backup/printer.cfg"], MACRO)
-        self.assertTrue(wait(lambda: "Printer: not reachable now" in self.call("/api/triggers")["status"]["message"]))
+        self.assertTrue(wait(lambda: "Printer: done at the next switch to SoC mode" in self.call("/api/triggers")["status"]["message"]))
         self.assertEqual(self.printer.files["printer.cfg"], MACRO)
         self.sbc.store = [{"message": "// OCPM:plug:ON", "time": 5.0, "type": "response"}]
         self.assertTrue(wait(lambda: Plug.got == ["/on"]))
