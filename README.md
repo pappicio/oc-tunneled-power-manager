@@ -127,6 +127,19 @@ For itself, this plugin also installs or checks:
 - Settings, triggers, energy: `~/printer_data/oc_power_manager_data` (kept when the plugin is removed; only the user can read them)
 - Log: `oc-plugin logs oc-tunneled-power-manager`
 
+## On the touchscreen
+
+With [HappyScreen](https://opencreatorcfw.github.io/happyscreen/) 0.8.0 or newer the printer's touchscreen can have a **Power Manager**
+page. Turn on **Add to HappyScreen** in the settings page and tick the devices to show; both are saved at once. It is off until you
+want it. On the screen: **Settings**, **HappyPlugins**, or hold a widget on the home screen and add **Power**.
+
+- Turning a device **off takes two taps**. The protections are the same as here: not during a print, not with a hot nozzle, and the
+  screen says why.
+- Only the ticked devices can be switched from there. Their state is asked only while the page is open.
+- The choice is kept on the printer, so it is the same for this plugin and for opencreator_power_manager.
+- The page talks with this plugin through Moonraker, never through Klipper. The API Server of the printer (1.24.11 or newer) puts it
+  there and takes it away.
+
 ## Honest limits
 
 - Tested with simulated devices and two simulated machines, not with every real device. HomeSeer and Loxone are untested.

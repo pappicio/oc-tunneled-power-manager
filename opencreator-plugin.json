@@ -1,7 +1,7 @@
 {
   "id": "oc-tunneled-power-manager",
   "name": "OC Tunneled Power Manager",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "OpenCreator Power Manager for the SBC: smart plugs, relays and hosts switched by the print, by macros and by printer events, with safe OFF after cooldown and energy costs. It can also switch the printer on again. In Python, nothing runs on the printer. Page on port 8890.",
   "author": "pappicio",
   "homepage": "https://github.com/pappicio/oc-tunneled-power-manager",

@@ -57,6 +57,7 @@ class Plug(BaseHTTPRequestHandler):
         if self.path == "/api/status":
             if Plug.mode is None: self.connection.close(); return
             raw = json.dumps({"mode": Plug.mode}).encode()
+        elif self.path.startswith("/api/data/"): raw = b"{}"             # the choice for the touchscreen
         elif self.path == "/api/cmd": raw = json.dumps({"commands": Plug.cmds}).encode()
         else: Plug.got.append(self.path); raw = b"{}"
         self.send_response(200); self.send_header("Content-Length", str(len(raw))); self.end_headers(); self.wfile.write(raw)

@@ -6,6 +6,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(ROOT/'app'))
 import net
+from happyscreen import HappyScreen, ask as ask_printer
 PLUGIN_ID='oc-tunneled-power-manager'
 try: VERSION=json.loads((ROOT/'opencreator-plugin.json').read_text())['version']
 except Exception: VERSION='?'
@@ -233,6 +234,7 @@ def save_devices(devices):
     with LOCK:
         old=load(CFG,DEFAULT); old=old if isinstance(old,dict) else {}
         save(CFG,{'devices':devices,'hotend_objects':old.get('hotend_objects',[]),'hotend_discovered_at':old.get('hotend_discovered_at')})
+    SCREEN.edited()                     # another name, one less
 
 # ---------------------------------------------------------------- protocols spoken by the plugin itself
 import struct, base64, binascii
@@ -812,6 +814,69 @@ def direct_power(c, action):
             raise RuntimeError('Power off blocked: heated bed is not cool')
     return direct_device_action(c, action)
 
+# ---- the page on the touchscreen: the devices the user ticked
+SEEN={}                 # id: {'state','at','busy','error'}, asked only while that page is open
+SEEN_LOCK=threading.Lock()
+ONLY={'wol':'on','shutdown_host':'off'}
+
+def screen_look(d):
+    """The state of a device, in the background: a dead one takes seconds."""
+    def work():
+        try: state,error=direct_device_status(d).get('state') or 'unknown',''
+        except Exception as exc: state,error='unknown',str(exc)
+        with SEEN_LOCK: SEEN.setdefault(d['id'],{}).update(state=state,at=time.monotonic(),looking=False,error=error)
+    with SEEN_LOCK:
+        s=SEEN.setdefault(d['id'],{'state':'unknown'})
+        if s.get('looking') or s.get('busy') or time.monotonic()-s.get('at',-99)<3: return
+        s['looking']=True
+    threading.Thread(target=work,daemon=True).start()
+
+def screen_devices():
+    have={d['id']:d for d in cfg()['devices']}
+    return [have[x] for x in SCREEN.now['items'] if x in have]
+
+def screen_state():
+    out=[]
+    for d in screen_devices():
+        screen_look(d)
+        with SEEN_LOCK: s=dict(SEEN.get(d['id'],{}))
+        out.append({'id':d['id'],'state':s.get('state','unknown'),'busy':bool(s.get('busy')),'said':s.get('said','')})
+    return {'buttons':SCREEN.label(),'devices':out}
+
+def screen_switch(ident,on):
+    d=next((d for d in screen_devices() if d['id']==ident),None)
+    if d is None or not isinstance(on,bool): raise ValueError('not one of the devices')
+    action='on' if on else 'off'
+    if ONLY.get(d['device_type'],action)!=action: raise ValueError('this device cannot do that')
+    with SEEN_LOCK:
+        s=SEEN.setdefault(ident,{'state':'unknown'})
+        if s.get('busy'): return
+        for other in SEEN.values(): other['said']=''
+        s.update(busy=True)
+    def work():
+        said,state='','unknown'
+        try:
+            direct_power(d,action); log('touchscreen: %s %s'%(d['id'],action))
+            STOP.wait(1)
+        except Exception as exc: said=str(exc)[:160]; log('touchscreen: %s %s: %s'%(d['id'],action,said))
+        try: state=direct_device_status(d).get('state') or 'unknown'     # as it is now, before the page is told it is done
+        except Exception: pass
+        with SEEN_LOCK: SEEN[ident].update(busy=False,said=said,state=state,at=time.monotonic())
+        if said: threading.Timer(8,lambda:SEEN[ident].update(said='')).start()
+    threading.Thread(target=work,daemon=True).start()
+
+def screen_answer(method,asked):
+    """What the page of HappyScreen can ask: only for the devices that were ticked."""
+    if method=='switch': screen_switch(asked.get('id'),asked.get('on'))
+    elif method not in ('state','buttons'): raise ValueError('unknown request')
+    out=screen_state()
+    if method=='buttons':
+        out['items']=[{'id':d['id'],'text':str(d.get('label') or d['name'])[:60],'only':ONLY.get(d['device_type'],'')} for d in screen_devices()]
+    return out
+
+SCREEN=HappyScreen('opencreator_power_manager','oc-power-manager-screen','oc_power_manager',VERSION,DATA/'screen.json',
+    lambda:printer_ip(),lambda:moonraker_base(),lambda x:any(d['id']==x for d in cfg()['devices']),screen_answer,lambda m:log(m),STOP,API_PORT)
+
 def soc_status(): return {'name':PRINTER_NAME,'hostname':'','ip':printer_ip()}
 
 def sbc_status():
@@ -1030,6 +1095,8 @@ def worker():
 def remove_everything():
     """Uninstall: the lines in the macros go away, the triggers stay in the settings for the next installation."""
     check_mode(); triggers=load_triggers()
+    try: ask_printer(printer_ip(),API_PORT,'cmd/oc-happyscreen',json.dumps({'remove':SCREEN.page}).encode())
+    except Exception: pass                  # no page there, or the printer is off
     print('Macro triggers: '+(', '.join('%s -> %s'%(t['macro'] or t['event'],t['device_id']) for t in triggers) if triggers else '(none)'))
     try: print(describe(apply_triggers([],keep=triggers)))
     except Exception as exc: print('Macro cleanup failed: '+str(exc)+' (the lines {action_respond_info("OCPM:...")} are harmless and can be deleted by hand)')
@@ -1541,6 +1608,7 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/api/triggers':
             with TLOCK: st=dict(TSTATE)
             return self.send(200,{'ok':True,'triggers':load_triggers(),'events':[{'id':a,'label':b} for a,b in EVENTS],'status':st,'last':LAST})
+        if path=='/api/screen': return self.send(200,SCREEN.fresh())
         if path=='/api/config':
             c=cfg(); c['devices']=[mask_device(d) for d in c['devices']]; return self.send(200,c)
         if path=='/api/status':
@@ -1552,6 +1620,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             path=urllib.parse.urlsplit(self.path).path
             data=self.read_json(); saved=cfg()['devices']
+            if path=='/api/screen':
+                if data.get('on') is True and not SCREEN.now['items'] and 'items' not in data: data['items']=[d['id'] for d in saved][:SCREEN.most]
+                return self.send(200,SCREEN.set(data))
             if path=='/api/discover':
                 return self.send(200,discover_device(self.inline_device(data)))
             if path=='/api/config':
@@ -1615,5 +1686,6 @@ def main():
     threading.Thread(target=worker,daemon=True).start()
     threading.Thread(target=trigger_worker,daemon=True).start()
     threading.Thread(target=maintenance,daemon=True).start()
+    SCREEN.start()
     ThreadingHTTPServer(('0.0.0.0',PORT),Handler).serve_forever()
 if __name__=='__main__': main()
