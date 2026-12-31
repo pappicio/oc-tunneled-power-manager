@@ -6,6 +6,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(ROOT/'app'))
 import net
+import oc_net
 from happyscreen import HappyScreen, ask as ask_printer
 PLUGIN_ID='oc-tunneled-power-manager'
 try: VERSION=json.loads((ROOT/'opencreator-plugin.json').read_text())['version']
@@ -117,7 +118,7 @@ def req(url, method='GET', data=None, headers=None, timeout=5, allow=()):
     if body is not None: h['Content-Type']='application/json'
     h.update(headers or {})
     r=urllib.request.Request(url,data=body,headers=h,method=method)
-    with urllib.request.urlopen(r,timeout=timeout) as x: return x.read()
+    with (oc_net.send if '/api/cmd/' in url else urllib.request.urlopen)(r,timeout=timeout) as x: return x.read()
 
 # ---- where Klipper runs now: here (tunneled mode) or on the printer (SoC mode)
 MODE={'soc':False,'known':False}
