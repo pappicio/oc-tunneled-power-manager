@@ -14,7 +14,7 @@ COPIED="$("$PYTHON" -I "$PLUGIN_DIR/app/import_settings.py" "$DATA_DIR" || true)
 [ -z "$COPIED" ] || say "$COPIED"
 sh "$PLUGIN_DIR/scripts/oc-side.sh" only opencreator_power_manager "Power Manager" 8890 "${1:-}"
 
-say "[1/2] The printer and the SBC: mDNS, API Server, Mode Monitor"
+say "[1/2] The printer and the SBC: API Server, Mode Monitor"
 sh "$PLUGIN_DIR/scripts/oc-peer.sh" sbc "${1:-}" || true
 say "[2/2] Menu of Mainsail"
 menu add
